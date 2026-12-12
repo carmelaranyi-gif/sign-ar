@@ -7,7 +7,9 @@
 <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: -apple-system, Arial, sans-serif; }
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: -apple-system, Arial, sans-serif; }
+  /* no background on html/body: the camera video sits behind the scene and a black body would cover it */
+  a-scene { position: fixed; inset: 0; }
   #start { position: fixed; inset: 0; z-index: 10; background: #ccc; color: #222; display: flex; flex-direction: column;
            align-items: center; justify-content: center; text-align: center; padding: 24px; gap: 18px; }
   #start h1 { margin: 0; font-size: 28px; }
@@ -15,7 +17,7 @@
   #go { font-size: 20px; padding: 14px 34px; border: 0; border-radius: 40px; background: #e8232a; color: #fff; }
   #hint { position: fixed; bottom: 22px; left: 0; right: 0; z-index: 5; text-align: center; color: #fff;
           font-size: 17px; text-shadow: 0 1px 4px #000; pointer-events: none; transition: opacity .4s; }
-  #err { color: #b00; font-size: 16px; }
+  #err { color: #b00; font-size: 16px; direction: ltr; unicode-bidi: plaintext; max-width: 320px; }
 </style>
 </head>
 <body>
@@ -45,17 +47,31 @@
   const sceneEl = document.getElementById('scene');
   const target = document.getElementById('target');
   const hint = document.getElementById('hint');
+  const err = document.getElementById('err');
+  function show(msg) { document.getElementById('start').style.display = 'flex'; hint.style.opacity = 0; err.textContent = msg; }
   document.getElementById('go').addEventListener('click', async () => {
-    const err = document.getElementById('err');
+    err.textContent = '';
+    // step 1: ask for the camera directly (this is what shows the permission question)
     try {
-      await vid.play(); vid.pause(); vid.currentTime = 0;          // unlock video playback (needs a tap on iOS)
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        show('הדפדפן הזה לא תומך במצלמה בדף (' + location.protocol + '//' + location.host + '). פתחו את הכתובת ב-Safari.');
+        return;
+      }
+      const st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+      st.getTracks().forEach(t => t.stop());
+    } catch (e) {
+      show('שגיאת מצלמה: ' + e.name + ' — ' + (e.message || ''));
+      return;
+    }
+    // step 2: unlock the video (needs a tap on iOS)
+    try { await vid.play(); vid.pause(); vid.currentTime = 0; } catch (e) { console.warn('video unlock', e); }
+    // step 3: start the AR
+    try {
       document.getElementById('start').style.display = 'none';
       hint.style.opacity = 1;
-      const ar = sceneEl.systems['mindar-image-system'];
-      await ar.start();
+      await sceneEl.systems['mindar-image-system'].start();
     } catch (e) {
-      document.getElementById('start').style.display = 'flex';
-      err.textContent = 'לא הצלחנו לפתוח את המצלמה. אשרו גישה למצלמה ופתחו את הדף בדפדפן רגיל (Safari / Chrome).';
+      show('שגיאה בהפעלת ה-AR: ' + (e && (e.name || e.message) ? (e.name + ' ' + (e.message || '')) : e));
       console.error(e);
     }
   });
