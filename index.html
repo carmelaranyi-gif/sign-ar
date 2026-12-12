@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>במת הפיל</title>
+<script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: -apple-system, Arial, sans-serif; }
+  #start { position: fixed; inset: 0; z-index: 10; background: #ccc; color: #222; display: flex; flex-direction: column;
+           align-items: center; justify-content: center; text-align: center; padding: 24px; gap: 18px; }
+  #start h1 { margin: 0; font-size: 28px; }
+  #start p { margin: 0; font-size: 18px; max-width: 320px; line-height: 1.5; }
+  #go { font-size: 20px; padding: 14px 34px; border: 0; border-radius: 40px; background: #e8232a; color: #fff; }
+  #hint { position: fixed; bottom: 22px; left: 0; right: 0; z-index: 5; text-align: center; color: #fff;
+          font-size: 17px; text-shadow: 0 1px 4px #000; pointer-events: none; transition: opacity .4s; }
+  #err { color: #b00; font-size: 16px; }
+</style>
+</head>
+<body>
+<div id="start">
+  <h1>במת הפיל</h1>
+  <p>כוונו את המצלמה אל השלט, והוא יתחיל לזוז.</p>
+  <button id="go">להתחלה</button>
+  <p id="err"></p>
+</div>
+<div id="hint" style="opacity:0">כוונו את המצלמה אל השלט כך שייראה כולו</div>
+
+<a-scene id="scene" mindar-image="imageTargetSrc: ./targets.mind; autoStart: false; maxTrack: 1; filterMinCF: 0.0005; filterBeta: 0.02; uiLoading: no; uiScanning: no; uiError: no"
+         color-space="sRGB" renderer="colorManagement: true; physicallyCorrectLights: true" vr-mode-ui="enabled: false"
+         device-orientation-permission-ui="enabled: false">
+  <a-assets>
+    <video id="vid" src="./video.mp4" preload="auto" loop muted playsinline webkit-playsinline crossorigin="anonymous"></video>
+  </a-assets>
+  <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+  <a-entity id="target" mindar-image-target="targetIndex: 0">
+    <!-- the video lies exactly on the sign (the sign is square: 1 x 1) -->
+    <a-video src="#vid" width="1" height="1" position="0 0 0" rotation="0 0 0"></a-video>
+  </a-entity>
+</a-scene>
+
+<script>
+  const vid = document.getElementById('vid');
+  const sceneEl = document.getElementById('scene');
+  const target = document.getElementById('target');
+  const hint = document.getElementById('hint');
+  document.getElementById('go').addEventListener('click', async () => {
+    const err = document.getElementById('err');
+    try {
+      await vid.play(); vid.pause(); vid.currentTime = 0;          // unlock video playback (needs a tap on iOS)
+      document.getElementById('start').style.display = 'none';
+      hint.style.opacity = 1;
+      const ar = sceneEl.systems['mindar-image-system'];
+      await ar.start();
+    } catch (e) {
+      document.getElementById('start').style.display = 'flex';
+      err.textContent = 'לא הצלחנו לפתוח את המצלמה. אשרו גישה למצלמה ופתחו את הדף בדפדפן רגיל (Safari / Chrome).';
+      console.error(e);
+    }
+  });
+  target.addEventListener('targetFound', () => { hint.style.opacity = 0; vid.play(); });
+  target.addEventListener('targetLost', () => { hint.style.opacity = 1; vid.pause(); });
+</script>
+</body>
+</html>
