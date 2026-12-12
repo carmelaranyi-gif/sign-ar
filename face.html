@@ -38,6 +38,7 @@
   </div>
   <button id="go">להתחלה</button>
   <p id="err"></p>
+  <button id="retry" style="display:none;font-size:16px;padding:8px 18px;border:0;border-radius:20px;background:#222;color:#fff" onclick="location.href=location.pathname+(location.search.includes('gpu')?'?v='+Date.now():'?gpu=1&v='+Date.now())">נסו שוב</button>
 </div>
 <div id="hint">הביטו אל המצלמה כך שהפנים ייראו כולן</div>
 <button id="flip">הפוך מצלמה</button>
@@ -46,6 +47,7 @@
 <div id="dbg"></div>
 
 <script type="module">
+window.dbg = (...a) => console.log('[mp]', ...a);       // MediaPipe's runtime calls a global dbg() that is missing in this build: define it so the real error shows
 const params = new URLSearchParams(location.search);
 const DEMO = params.has('demo');                 // test mode: a simulated face, no camera
 const FIXED_T = params.has('t') ? parseFloat(params.get('t')) : null;
@@ -57,7 +59,7 @@ const errEl = document.getElementById('err');
 const startEl = document.getElementById('start');
 const flipBtn = document.getElementById('flip');
 const nextBtn = document.getElementById('next');
-const VERSION = 'v7';
+const VERSION = 'v9';
 const dbg = document.getElementById('dbg'); dbg.textContent = VERSION;
 nextBtn.addEventListener('click', () => nextStyle((performance.now() - t0) / 1000));
 
@@ -288,15 +290,28 @@ async function startCamera() {
   video.srcObject = stream; await video.play();
 }
 async function loadModel() {
-  const V = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
-  const { FaceLandmarker, FilesetResolver } = await import(V + '/vision_bundle.mjs');
-  const fs = await FilesetResolver.forVisionTasks(V + '/wasm');
-  const model = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
-  for (const delegate of ['GPU', 'CPU']) {
-    try { return await FaceLandmarker.createFromOptions(fs, { baseOptions: { modelAssetPath: model, delegate }, runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true, minFaceDetectionConfidence: 0.3, minFacePresenceConfidence: 0.3, minTrackingConfidence: 0.3 }); }
-    catch (e) { console.warn('delegate', delegate, e); }
+  // the library and the face model are hosted next to this page (./mp), so nothing depends on other servers being reachable;
+  // if that fails, the public copies are tried
+  const SOURCES = [
+    { lib: './mp/vision_bundle.mjs', wasm: './mp', model: './mp/face_landmarker.task' },
+    { lib: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs', wasm: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm',
+      model: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task' },
+  ];
+  const errors = [];
+  for (const src of SOURCES) {
+    try {
+      const { FaceLandmarker, FilesetResolver } = await import(src.lib);
+      const fs = await FilesetResolver.forVisionTasks(src.wasm);
+      // one delegate only: after a failed attempt MediaPipe stays broken inside the same page ("dbg is not a function"),
+      // so a second try in the same page cannot work. CPU is the reliable one; ?gpu=1 selects the GPU instead.
+      for (const delegate of [params.has('gpu') ? 'GPU' : 'CPU']) {
+        try {
+          return await FaceLandmarker.createFromOptions(fs, { baseOptions: { modelAssetPath: src.model, delegate }, runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true, minFaceDetectionConfidence: 0.3, minFacePresenceConfidence: 0.3, minTrackingConfidence: 0.3 });
+        } catch (e) { errors.push(src.lib.slice(0, 12) + ' ' + delegate + ': ' + (e && e.message || e)); }
+      }
+    } catch (e) { errors.push(src.lib.slice(0, 12) + ': ' + (e && e.message || e)); }
   }
-  throw new Error('face model failed to load');
+  throw new Error(errors.join(' | '));
 }
 
 function drawVideo() {
@@ -359,7 +374,7 @@ document.getElementById('go').addEventListener('click', async () => {
     await startCamera();
   } catch (e) { errEl.textContent = 'שגיאת מצלמה: ' + (e.name || '') + ' ' + (e.message || ''); return; }
   startEl.style.display = 'none'; flipBtn.style.display = 'block'; nextBtn.style.display = 'block'; hint.style.opacity = 1;
-  try { landmarker = await loadModel(); } catch (e) { startEl.style.display = 'flex'; errEl.textContent = 'שגיאה בטעינת זיהוי הפנים: ' + (e.message || e); return; }
+  try { landmarker = await loadModel(); } catch (e) { startEl.style.display = 'flex'; errEl.textContent = 'שגיאה בטעינת זיהוי הפנים: ' + (e.message || e); const rb = document.getElementById('retry'); rb.style.display = 'inline-block'; return; }
   requestAnimationFrame(loop);
 });
 flipBtn.addEventListener('click', async () => { facing = facing === 'user' ? 'environment' : 'user'; F.ok = false; try { await startCamera(); } catch (e) { console.warn(e); } });
@@ -380,6 +395,7 @@ if (params.has('fake')) {
   startEl.style.display = 'none'; nextBtn.style.display = 'block';
   video.addEventListener('playing', () => requestAnimationFrame(loop), { once: true });
 }
+if (params.has('modeltest')) loadModel().then(() => { dbg.textContent = VERSION + ' model loaded OK'; }).catch(e => { dbg.textContent = VERSION + ' ERR ' + e.message; });
 if (params.has('style')) { setStyle(parseInt(params.get('style')), FIXED_T ?? 0); prevL = curL; tSwitch = -100; }   // test: start on a given style
 if (DEMO) { startEl.style.display = 'none'; nextBtn.style.display = 'block'; requestAnimationFrame(loop); }
 </script>
