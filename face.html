@@ -2,6 +2,7 @@
 <html lang="he" dir="rtl">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>מדבקות על הפנים</title>
 <style>
@@ -17,6 +18,7 @@
   #err { color: #b00; font-size: 15px; direction: ltr; unicode-bidi: plaintext; max-width: 320px; }
   #hint { position: fixed; bottom: 28px; left: 0; right: 0; z-index: 5; text-align: center; color: #fff; font-size: 18px;
           text-shadow: 0 1px 5px #000; pointer-events: none; transition: opacity .4s; opacity: 0; }
+  #dbg { position: fixed; bottom: 4px; left: 6px; z-index: 7; color: rgba(255,255,255,.8); font-size: 11px; direction: ltr; pointer-events: none; text-shadow: 0 1px 2px #000; }
   #label { position: fixed; top: 18px; left: 0; right: 0; z-index: 6; text-align: center; color: #fff; font-size: 22px; font-weight: 600; text-shadow: 0 1px 6px #000; pointer-events: none; opacity: 0; transition: opacity .3s; }
   #next { position: fixed; top: 16px; right: 16px; z-index: 6; display: none; background: rgba(232,35,42,.9); color: #fff; border: 0; border-radius: 20px; padding: 8px 16px; font-size: 16px; }
   #flip { position: fixed; top: 16px; left: 16px; z-index: 6; display: none; background: rgba(0,0,0,.45); color: #fff; border: 0;
@@ -41,6 +43,7 @@
 <button id="flip">הפוך מצלמה</button>
 <button id="next">החלפה</button>
 <div id="label"></div>
+<div id="dbg"></div>
 
 <script type="module">
 const params = new URLSearchParams(location.search);
@@ -54,6 +57,8 @@ const errEl = document.getElementById('err');
 const startEl = document.getElementById('start');
 const flipBtn = document.getElementById('flip');
 const nextBtn = document.getElementById('next');
+const VERSION = 'v7';
+const dbg = document.getElementById('dbg'); dbg.textContent = VERSION;
 nextBtn.addEventListener('click', () => nextStyle((performance.now() - t0) / 1000));
 
 // opened inside the Instagram / Facebook in-app browser? (it blocks the camera) -> tell people how to open it properly
@@ -341,6 +346,7 @@ function loop() {
     }
   }
   const seen = now - lastFace < 400;
+  dbg.textContent = VERSION + ' | face: ' + (seen ? 'yes' : 'no') + ' | style: ' + curL + ' | ' + t.toFixed(0) + 's | ' + (landmarker ? 'model ok' : 'no model');
   hint.style.opacity = seen ? 0 : 1;
   if (seen) { step(t, dt || 1 / 60); drawStickers(); } else { for (const s of S) s.init = false; }
   requestAnimationFrame(loop);
