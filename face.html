@@ -52,34 +52,42 @@ stk.onload = () => {
 };
 
 // ------------------------------------------------------------ layouts in "face units" (1 unit = distance between the eyes)
+// x: along the eye line, y: down from the middle of the eyes.  eyes: y=0, mouth: y~1.2, chin: y~2
 function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const R = rng(11);
 const NS = 280;
-const CX = 0, CY = 0.5, RX = 1.0, RY = 1.55;      // the face oval, relative to the middle of the eyes
+const CX = 0, CY = 0.5, RX = 1.0, RY = 1.55;      // the face oval
 function inFace(x, y, k = 1) { const a = (x - CX) / (RX * k), b = (y - CY) / (RY * k); return a * a + b * b <= 1; }
 function pickCover() { for (;;) { const x = CX + (R() * 2 - 1) * RX * 1.05, y = CY + (R() * 2 - 1) * RY * 1.05; if (inFace(x, y, 1.05)) return [x, y]; } }
 function pickAway() { for (;;) { const x = (R() * 2 - 1) * 3.2, y = CY + (R() * 2 - 1) * 3.6; if (!inFace(x, y, 1.45)) return [x, y]; } }
+function pickIn(pred) { for (let k = 0; k < 500; k++) { const p = pickCover(); if (pred(p[0], p[1])) return p; } return pickCover(); }
+// layouts: 0 = whole face covered, 1 = all away (face free), then parts of the face: forehead, left cheek, lower face, right cheek
+const REGION = [null, null, (x, y) => y < -0.15, (x, y) => x < -0.1 && y > 0.15 && y < 1.5, (x, y) => y > 0.95, (x, y) => x > 0.1 && y > 0.15 && y < 1.5];
 const S = [];
 for (let i = 0; i < NS; i++) {
-  const c = pickCover(), a = pickAway();
-  let h = a;                                        // "half": the left half of the face stays covered, the rest flies away
-  if (i < NS * 0.5) { for (let k = 0; k < 200; k++) { const p = pickCover(); if (p[0] < 0.05) { h = p; break; } } }
+  const away = pickAway(), aang = R() * 180 - 90;
+  const P = [pickCover(), away], A = [R() * 180 - 90, aang];
+  for (let g = 2; g < REGION.length; g++) {
+    if (R() < 0.27) { P.push(pickIn(REGION[g])); A.push(R() * 180 - 90); } else { P.push(away); A.push(aang); }
+  }
   S.push({
-    P: [c, a, h],
-    A: [R() * 180 - 90, R() * 180 - 90, R() * 180 - 90],
-    delay: R() * 0.9, dur: 1.7 + R() * 0.9,
-    sway: (R() < 0.5 ? -1 : 1) * (0.15 + R() * 0.45), flutter: (R() < 0.5 ? -1 : 1) * (12 + R() * 30),
+    P, A, delay: R() * 0.5, dur: 1.0 + R() * 0.7,
+    sway: (R() < 0.5 ? -1 : 1) * (0.15 + R() * 0.4), flutter: (R() < 0.5 ? -1 : 1) * (12 + R() * 30),
     dph: [R() * 6.28, R() * 6.28, R() * 6.28], dfr: [0.25 + R() * 0.5, 0.25 + R() * 0.5],
-    lag: Math.floor(R() * 5),
+    k: 55 + R() * 90, zeta: 0.32 + R() * 0.3,        // each sticker has its own springiness: they swing, lag and settle differently
+    kr: 25 + R() * 30,
+    init: false, px: 0, py: 0, vx: 0, vy: 0, pr: 0, vr: 0,
   });
 }
 const ORDER = S.map((_, i) => i).sort(() => R() - 0.5);
 
-// timeline: [start, end, from, to]  (-1 = hold)   seconds
-const PERIOD = 14.7;
-const SEG = [[0, 1.5, 0, 0], [1.5, 4.2, 0, 1], [4.2, 6.5, 1, 1], [6.5, 9.2, 1, 2], [9.2, 11, 2, 2], [11, 13.7, 2, 0], [13.7, 14.7, 0, 0]];
+// timeline: hold on a layout, then every sticker takes off (with its own delay) to the next one
+const SEQ = [[0, 1.2], [1, 1.2], [2, 2.0], [3, 2.0], [4, 2.0], [5, 2.0]], TRANS = 2.2;
+const SEG = []; let tt = 0;
+SEQ.forEach(([L, hold], i) => { SEG.push([tt, tt + hold, L, L]); tt += hold; const N2 = SEQ[(i + 1) % SEQ.length][0]; SEG.push([tt, tt + TRANS, L, N2]); tt += TRANS; });
+const PERIOD = tt;
 const smooth = p => p <= 0 ? 0 : p >= 1 ? 1 : p * p * (3 - 2 * p);
-function pose(s, t) {                              // -> [x, y, angleDeg] in face units
+function pose(s, t) {                              // where the sticker wants to be: [x, y, angleDeg] in face units
   t = ((t % PERIOD) + PERIOD) % PERIOD;
   let seg = SEG[0]; for (const g of SEG) if (t >= g[0] && t < g[1]) { seg = g; break; }
   const [t0, , a, b] = seg;
@@ -89,14 +97,11 @@ function pose(s, t) {                              // -> [x, y, angleDeg] in fac
     p = (t - t0 - s.delay) / s.dur; const e = smooth(p); p = Math.min(Math.max(p, 0), 1);
     x = s.P[a][0] + (s.P[b][0] - s.P[a][0]) * e; y = s.P[a][1] + (s.P[b][1] - s.P[a][1]) * e;
     ang = s.A[a] + (s.A[b] - s.A[a]) * e;
-    const dx = s.P[b][0] - s.P[a][0], dy = s.P[b][1] - s.P[a][1], L = Math.hypot(dx, dy) || 1;
-    const env = Math.sin(Math.PI * p);
-    x += -dy / L * s.sway * env; y += dx / L * s.sway * env; ang += s.flutter * env;
+    const dx = s.P[b][0] - s.P[a][0], dy = s.P[b][1] - s.P[a][1], L = Math.hypot(dx, dy);
+    if (L > 0.01) { const env = Math.sin(Math.PI * p); x += -dy / L * s.sway * env; y += dx / L * s.sway * env; ang += s.flutter * env; }
   }
-  const st = a === b ? a : b;                      // gentle floating while resting (more when stickers are away from the face)
-  const amp = st === 0 ? 0.012 : 0.05;
-  x += amp * Math.sin(6.28 * s.dfr[0] * t + s.dph[0]); y += amp * Math.sin(6.28 * s.dfr[1] * t + s.dph[1]);
-  ang += (st === 0 ? 2 : 6) * Math.sin(6.28 * 0.4 * t + s.dph[2]);
+  x += 0.02 * Math.sin(6.28 * s.dfr[0] * t + s.dph[0]); y += 0.02 * Math.sin(6.28 * s.dfr[1] * t + s.dph[1]);
+  ang += 3 * Math.sin(6.28 * 0.4 * t + s.dph[2]);
   return [x, y, ang];
 }
 
@@ -109,48 +114,91 @@ function resize() {
 }
 addEventListener('resize', resize); resize();
 
-// ------------------------------------------------------------ face frame (middle of the eyes, eye line, scale), smoothed
-const frame = { ok: false, mx: 0, my: 0, s: 1, ux: 1, uy: 0 };
-const hist = [];
+// ------------------------------------------------------------ the face: frame (middle of the eyes, eye line, scale) + expressions
+const F = { ok: false, mx: 0, my: 0, s: 1, ang: 0, cs: 1, sn: 0 };
+const X = { jaw: 0, blinkL: 0, blinkR: 0, mouthU: 0, mouthV: 1.2, eyeL: [-0.5, 0], eyeR: [0.5, 0] };   // expressions, in face units
 function setFrame(p1x, p1y, p2x, p2y) {
   if (p1x > p2x) { [p1x, p2x] = [p2x, p1x]; [p1y, p2y] = [p2y, p1y]; }
-  const dx = p2x - p1x, dy = p2y - p1y, s = Math.hypot(dx, dy);
-  const f = { mx: (p1x + p2x) / 2, my: (p1y + p2y) / 2, s, ang: Math.atan2(dy, dx) };
-  if (frame.ok) {                                  // light smoothing: stable, but follows quickly
-    const k = 0.65;
-    f.mx = frame.mx + (f.mx - frame.mx) * k; f.my = frame.my + (f.my - frame.my) * k;
-    f.s = frame.s + (f.s - frame.s) * k; f.ang = frame.ang + (f.ang - frame.ang) * k;
+  const dx = p2x - p1x, dy = p2y - p1y;
+  const n = { mx: (p1x + p2x) / 2, my: (p1y + p2y) / 2, s: Math.hypot(dx, dy), ang: Math.atan2(dy, dx) };
+  if (F.ok) { const k = 0.75; for (const key of ['mx', 'my', 's', 'ang']) n[key] = F[key] + (n[key] - F[key]) * k; }   // very light smoothing: the stickers' springs do the rest
+  Object.assign(F, n, { ok: true, cs: Math.cos(n.ang), sn: Math.sin(n.ang) });
+}
+const toFace = (px, py) => { const dx = px - F.mx, dy = py - F.my; return [(dx * F.cs + dy * F.sn) / F.s, (-dx * F.sn + dy * F.cs) / F.s]; };
+const toCan = (x, y) => [F.mx + F.s * (x * F.cs - y * F.sn), F.my + F.s * (x * F.sn + y * F.cs)];
+
+// ------------------------------------------------------------ physics: stickers follow the face like paper on springs
+let lastBlinkL = false, lastBlinkR = false;
+function kick(cx, cy, fx, fy, strength) {          // blow away the stickers that sit near the point (fx, fy) in face units
+  for (const i of ORDER) {
+    const s = S[i]; if (!s.init) continue;
+    const [fxs, fys] = toFace(s.px, s.py);
+    const d = Math.hypot(fxs - fx, fys - fy);
+    if (d < 0.6) {
+      const dx = fxs - fx, dy = fys - fy - 0.5, L = Math.hypot(dx, dy) || 1;     // outwards and a bit upwards
+      const m = F.s * strength * (0.6 + 0.8 * Math.random()) * (1 - d / 0.7);
+      s.vx += dx / L * m + (Math.random() - 0.5) * m * 0.5; s.vy += dy / L * m;
+      s.vr += (Math.random() - 0.5) * 12;
+    }
   }
-  frame.ok = true; frame.mx = f.mx; frame.my = f.my; frame.s = f.s; frame.ang = f.ang;
-  hist.unshift({ mx: f.mx, my: f.my, s: f.s, ang: f.ang }); if (hist.length > 8) hist.pop();
+}
+function step(t, dt) {
+  // blink = a puff: the stickers around the eye jump off, then drift back
+  const bl = X.blinkL > 0.55, br = X.blinkR > 0.55;
+  if (bl && !lastBlinkL) kick(0, 0, X.eyeL[0], X.eyeL[1], 6);
+  if (br && !lastBlinkR) kick(0, 0, X.eyeR[0], X.eyeR[1], 6);
+  lastBlinkL = bl; lastBlinkR = br;
+  const open = smooth((X.jaw - 0.08) / 0.3);
+  const sub = 2, h = dt / sub;
+  for (const i of ORDER) {
+    const s = S[i];
+    let [x, y, ang] = pose(s, t);
+    if (open > 0.01) {                              // the mouth opens: stickers that cover it are pushed out to its edge
+      const ax = 0.5, ay = 0.22 + 0.5 * X.jaw;
+      const nx = (x - X.mouthU) / ax, ny = (y - X.mouthV) / ay, r = Math.hypot(nx, ny);
+      if (r < 1.35) {
+        const ux = r > 1e-3 ? nx / r : Math.cos(s.dph[0]), uy = r > 1e-3 ? ny / r : Math.sin(s.dph[0]);
+        const rr = r + (1.35 - r) * open;
+        x = X.mouthU + ux * rr * ax; y = X.mouthV + uy * rr * ay;
+      }
+    }
+    const [tx, ty] = toCan(x, y), tr = F.ang + ang * Math.PI / 180;
+    if (!s.init) { s.px = tx; s.py = ty; s.pr = tr; s.vx = s.vy = s.vr = 0; s.init = true; continue; }
+    const c = 2 * s.zeta * Math.sqrt(s.k), cr = 2 * 0.5 * Math.sqrt(s.kr);
+    for (let q = 0; q < sub; q++) {
+      s.vx += (s.k * (tx - s.px) - c * s.vx) * h; s.vy += (s.k * (ty - s.py) - c * s.vy) * h;
+      s.px += s.vx * h; s.py += s.vy * h;
+      s.vr += (s.kr * (tr - s.pr) - cr * s.vr) * h; s.pr += s.vr * h;
+    }
+  }
 }
 
 // ------------------------------------------------------------ drawing
-function drawStickers(t) {
-  if (!stkSmall || !hist.length) return;
-  const sw = 0.6;                                  // sticker width, in face units
+function drawStickers() {
+  if (!stkSmall) return;
+  const sw = 0.6;                                   // sticker width, in face units
   for (const i of ORDER) {
-    const s = S[i], f = hist[Math.min(s.lag, hist.length - 1)];
-    const [x, y, ang] = pose(s, t);
-    const cs = Math.cos(f.ang), sn = Math.sin(f.ang);
-    const px = f.mx + f.s * (x * cs - y * sn), py = f.my + f.s * (x * sn + y * cs);   // u = (cos, sin), v = (-sin, cos)
-    const r = f.ang + ang * Math.PI / 180, k = f.s * sw / stkSmall.width;
-    ctx.setTransform(Math.cos(r) * k, Math.sin(r) * k, -Math.sin(r) * k, Math.cos(r) * k, px, py);
+    const s = S[i]; if (!s.init) continue;
+    const k = F.s * sw / stkSmall.width, c = Math.cos(s.pr) * k, d = Math.sin(s.pr) * k;
+    ctx.setTransform(c, d, -d, c, s.px, s.py);
     ctx.drawImage(stkSmall, -stkSmall.width / 2, -stkSmall.height / 2);
   }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 
-// ------------------------------------------------------------ demo (no camera): a fake face that moves, to check the look
+// ------------------------------------------------------------ demo (no camera): a fake face that shakes, opens its mouth and blinks
 function demoFrame(t) {
   ctx.fillStyle = '#7a8a99'; ctx.fillRect(0, 0, CW, CH);
-  const s = Math.min(CW, CH) * (0.2 + 0.02 * Math.sin(t * 0.7));
-  const mx = CW / 2 + Math.sin(t * 0.9) * CW * 0.08, my = CH * 0.42 + Math.cos(t * 0.6) * CH * 0.03, ang = 0.25 * Math.sin(t * 0.8);
+  const s = Math.min(CW, CH) * (0.2 + 0.015 * Math.sin(t * 0.7));
+  const mx = CW / 2 + Math.sin(t * 0.9) * CW * 0.06 + Math.sin(t * 7) * CW * 0.02 * Math.max(0, Math.sin(t * 0.5)), my = CH * 0.42 + Math.cos(t * 0.6) * CH * 0.03, ang = 0.25 * Math.sin(t * 0.8);
+  const jaw = Math.max(0, Math.sin(t * 1.3 + 1)) ** 2, blink = (t % 3.2) < 0.18 ? 1 : 0;
   ctx.save(); ctx.translate(mx, my); ctx.rotate(ang);
   ctx.fillStyle = '#e0b894'; ctx.beginPath(); ctx.ellipse(0, CY * s, RX * s, RY * s, 0, 0, 6.283); ctx.fill();
-  ctx.fillStyle = '#222'; for (const ex of [-0.5, 0.5]) { ctx.beginPath(); ctx.arc(ex * s, 0, s * 0.07, 0, 6.283); ctx.fill(); }
+  ctx.fillStyle = '#222'; for (const ex of [-0.5, 0.5]) { ctx.beginPath(); ctx.ellipse(ex * s, 0, s * 0.07, s * 0.07 * (blink ? 0.15 : 1), 0, 0, 6.283); ctx.fill(); }
+  ctx.fillStyle = '#7a2a2a'; ctx.beginPath(); ctx.ellipse(0, 1.2 * s, 0.3 * s, (0.04 + 0.22 * jaw) * s, 0, 0, 6.283); ctx.fill();
   ctx.restore();
   setFrame(mx - Math.cos(ang) * s / 2, my - Math.sin(ang) * s / 2, mx + Math.cos(ang) * s / 2, my + Math.sin(ang) * s / 2);
+  Object.assign(X, { jaw, blinkL: blink, blinkR: blink });
 }
 
 // ------------------------------------------------------------ camera + face landmarks (MediaPipe, runs in the browser)
@@ -168,7 +216,7 @@ async function loadModel() {
   const fs = await FilesetResolver.forVisionTasks(V + '/wasm');
   const model = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
   for (const delegate of ['GPU', 'CPU']) {
-    try { return await FaceLandmarker.createFromOptions(fs, { baseOptions: { modelAssetPath: model, delegate }, runningMode: 'VIDEO', numFaces: 1 }); }
+    try { return await FaceLandmarker.createFromOptions(fs, { baseOptions: { modelAssetPath: model, delegate }, runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true }); }
     catch (e) { console.warn('delegate', delegate, e); }
   }
   throw new Error('face model failed to load');
@@ -183,25 +231,37 @@ function drawVideo() {
   ctx.restore();
   return { vw, vh, sc, ox, oy, mir };
 }
-const toCanvas = (l, m) => { const vx = m.mir ? (1 - l.x) * m.vw : l.x * m.vw; return [m.ox + (m.mir ? vx : vx) * m.sc, m.oy + l.y * m.vh * m.sc]; };
+const toCanvas = (l, m) => [m.ox + (m.mir ? (1 - l.x) : l.x) * m.vw * m.sc, m.oy + l.y * m.vh * m.sc];
+const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 
-let t0 = performance.now(), lastFace = 0;
+let t0 = performance.now(), lastFace = 0, lastNow = performance.now();
 function loop() {
-  const t = FIXED_T !== null ? FIXED_T : (performance.now() - t0) / 1000;
-  if (DEMO) { demoFrame(t); drawStickers(t); requestAnimationFrame(loop); return; }
+  const now = performance.now(), dt = Math.min((now - lastNow) / 1000, 1 / 20); lastNow = now;
+  const t = FIXED_T !== null ? FIXED_T : (now - t0) / 1000;
+  if (DEMO) { demoFrame(t); step(t, dt || 1 / 60); drawStickers(); requestAnimationFrame(loop); return; }
   const m = drawVideo();
   if (m && landmarker && video.currentTime !== lastTs) {
     lastTs = video.currentTime;
-    const res = landmarker.detectForVideo(video, performance.now());
+    const res = landmarker.detectForVideo(video, now);
     if (res.faceLandmarks && res.faceLandmarks.length) {
-      const L = res.faceLandmarks[0];
-      const a = toCanvas(L[33], m), b = toCanvas(L[263], m);        // outer corners of the eyes
-      setFrame(a[0], a[1], b[0], b[1]); lastFace = performance.now();
+      const L = res.faceLandmarks[0], P = i => toCanvas(L[i], m);
+      const a = P(33), b = P(263);                                   // outer corners of the eyes
+      setFrame(a[0], a[1], b[0], b[1]); lastFace = now;
+      const mc = toFace(...mid(P(61), P(291)));                      // mouth centre
+      X.mouthU = mc[0]; X.mouthV = mc[1];
+      X.eyeL = toFace(...mid(P(33), P(133))); X.eyeR = toFace(...mid(P(362), P(263)));
+      if (res.faceBlendshapes && res.faceBlendshapes.length) {
+        for (const c of res.faceBlendshapes[0].categories) {
+          if (c.categoryName === 'jawOpen') X.jaw = X.jaw + (c.score - X.jaw) * 0.7;
+          else if (c.categoryName === 'eyeBlinkLeft') X.blinkL = c.score;
+          else if (c.categoryName === 'eyeBlinkRight') X.blinkR = c.score;
+        }
+      }
     }
   }
-  const seen = performance.now() - lastFace < 400;
+  const seen = now - lastFace < 400;
   hint.style.opacity = seen ? 0 : 1;
-  if (seen) drawStickers(t);
+  if (seen) { step(t, dt || 1 / 60); drawStickers(); } else { for (const s of S) s.init = false; }
   requestAnimationFrame(loop);
 }
 
@@ -215,7 +275,7 @@ document.getElementById('go').addEventListener('click', async () => {
   try { landmarker = await loadModel(); } catch (e) { startEl.style.display = 'flex'; errEl.textContent = 'שגיאה בטעינת זיהוי הפנים: ' + (e.message || e); return; }
   requestAnimationFrame(loop);
 });
-flipBtn.addEventListener('click', async () => { facing = facing === 'user' ? 'environment' : 'user'; hist.length = 0; frame.ok = false; try { await startCamera(); } catch (e) { console.warn(e); } });
+flipBtn.addEventListener('click', async () => { facing = facing === 'user' ? 'environment' : 'user'; F.ok = false; try { await startCamera(); } catch (e) { console.warn(e); } });
 
 if (DEMO) { startEl.style.display = 'none'; requestAnimationFrame(loop); }
 </script>
