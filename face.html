@@ -12,9 +12,13 @@
   #start h1 { margin: 0; font-size: 28px; }
   #start p { margin: 0; font-size: 18px; max-width: 320px; line-height: 1.5; }
   #go { font-size: 20px; padding: 14px 34px; border: 0; border-radius: 40px; background: #e8232a; color: #fff; }
+  #inapp { display: none; background: #fff; border: 2px solid #e8232a; border-radius: 14px; padding: 12px 14px; max-width: 320px; font-size: 16px; line-height: 1.5; }
+  #inapp button, #inapp a { display: inline-block; margin-top: 8px; font-size: 16px; padding: 8px 16px; border: 0; border-radius: 20px; background: #222; color: #fff; text-decoration: none; }
   #err { color: #b00; font-size: 15px; direction: ltr; unicode-bidi: plaintext; max-width: 320px; }
   #hint { position: fixed; bottom: 28px; left: 0; right: 0; z-index: 5; text-align: center; color: #fff; font-size: 18px;
           text-shadow: 0 1px 5px #000; pointer-events: none; transition: opacity .4s; opacity: 0; }
+  #label { position: fixed; top: 18px; left: 0; right: 0; z-index: 6; text-align: center; color: #fff; font-size: 22px; font-weight: 600; text-shadow: 0 1px 6px #000; pointer-events: none; opacity: 0; transition: opacity .3s; }
+  #next { position: fixed; top: 16px; right: 16px; z-index: 6; display: none; background: rgba(232,35,42,.9); color: #fff; border: 0; border-radius: 20px; padding: 8px 16px; font-size: 16px; }
   #flip { position: fixed; top: 16px; left: 16px; z-index: 6; display: none; background: rgba(0,0,0,.45); color: #fff; border: 0;
           border-radius: 20px; padding: 8px 14px; font-size: 15px; }
 </style>
@@ -24,11 +28,19 @@
 <div id="start">
   <h1>מדבקות על הפנים</h1>
   <p>לחצו להתחלה, אשרו גישה למצלמה והביטו אל הטלפון. הזיזו את הראש (סיבוב, הטיה או הנהון) כדי להחליף בין שיער, זקן ושפם, גבות מחוברות וכיסוי מלא של הפנים.</p>
+  <div id="inapp">
+    <b>נראה שפתחתם את הדף מתוך אינסטגרם.</b><br>
+    המצלמה לא תעבוד כאן. לחצו על <b>⋯</b> (שלוש נקודות) בפינה ובחרו <b>פתח בדפדפן</b> (Open in browser), או:<br>
+    <button id="copy">העתקת הקישור</button>
+    <a id="chrome" href="#" style="display:none">פתיחה ב-Chrome</a>
+  </div>
   <button id="go">להתחלה</button>
   <p id="err"></p>
 </div>
 <div id="hint">הביטו אל המצלמה כך שהפנים ייראו כולן</div>
 <button id="flip">הפוך מצלמה</button>
+<button id="next">החלפה</button>
+<div id="label"></div>
 
 <script type="module">
 const params = new URLSearchParams(location.search);
@@ -41,6 +53,23 @@ const hint = document.getElementById('hint');
 const errEl = document.getElementById('err');
 const startEl = document.getElementById('start');
 const flipBtn = document.getElementById('flip');
+const nextBtn = document.getElementById('next');
+nextBtn.addEventListener('click', () => nextStyle((performance.now() - t0) / 1000));
+
+// opened inside the Instagram / Facebook in-app browser? (it blocks the camera) -> tell people how to open it properly
+const IN_APP = /Instagram|FBAN|FBAV|FB_IAB|Messenger/i.test(navigator.userAgent) || params.has('inapp');
+if (IN_APP) {
+  document.getElementById('inapp').style.display = 'block';
+  const url = location.href.split('#')[0];
+  document.getElementById('copy').addEventListener('click', async e => {
+    try { await navigator.clipboard.writeText(url); e.target.textContent = 'הקישור הועתק - הדביקו אותו ב-Safari / Chrome'; }
+    catch (_) { window.prompt('העתיקו את הקישור:', url); }
+  });
+  if (/Android/i.test(navigator.userAgent)) {
+    const a = document.getElementById('chrome'); a.style.display = 'inline-block';
+    a.href = 'intent://' + url.replace(/^https?:\/\//, '') + '#Intent;scheme=https;package=com.android.chrome;end';
+  }
+}
 
 // ------------------------------------------------------------ the sticker
 const stk = new Image(); stk.src = './sticker.png';
@@ -86,7 +115,7 @@ for (let i = 0; i < NS; i++) {
     P, A, delay: R() * 0.5, dur: 1.0 + R() * 0.7,
     sway: (R() < 0.5 ? -1 : 1) * (0.15 + R() * 0.4), flutter: (R() < 0.5 ? -1 : 1) * (12 + R() * 30),
     dph: [R() * 6.28, R() * 6.28, R() * 6.28], dfr: [0.25 + R() * 0.5, 0.25 + R() * 0.5],
-    k: 55 + R() * 90, zeta: 0.32 + R() * 0.3,        // each sticker has its own springiness: they swing, lag and settle differently
+    k: 28 + R() * 55, zeta: 0.25 + R() * 0.25,        // each sticker has its own springiness: they swing, lag and settle differently
     kr: 25 + R() * 30,
     init: false, px: 0, py: 0, vx: 0, vy: 0, pr: 0, vr: 0,
   });
@@ -94,15 +123,24 @@ for (let i = 0; i < NS; i++) {
 const ORDER = S.map((_, i) => i).sort(() => R() - 0.5);
 
 // the style changes with the movement of the head: a turn, a tilt or a nod switches to the next one
-let curL = 0, prevL = 0, tSwitch = -100, lastSwitch = 0, armed = true, pitchN = 0.6;
-function setStyle(n, t) { prevL = curL; curL = n; tSwitch = t; lastSwitch = t; }
-function gesture(yaw, roll, pitch, t) {
-  const dev = pitch - pitchN;
-  const calm = Math.abs(yaw) < 0.1 && Math.abs(roll) < 0.15 && Math.abs(dev) < 0.1;
-  if (calm) { armed = true; pitchN += (pitch - pitchN) * 0.01; }
-  else if (armed && t - lastSwitch > 1.0 && (Math.abs(yaw) > 0.22 || Math.abs(roll) > 0.3 || Math.abs(dev) > 0.17)) { setStyle((curL + 1) % LAY.length, t); armed = false; }
-  if (t - lastSwitch > 9) setStyle((curL + 1) % LAY.length, t);       // nothing moved for a while: change anyway
+let curL = 0, prevL = 0, tSwitch = -100, lastSwitch = 0;
+const NAMES_HE = ['שיער', 'זקן ושפם', 'גבות מחוברות', 'כיסוי מלא'];
+function setStyle(n, t) {
+  prevL = curL; curL = n; tSwitch = t; lastSwitch = t;
+  const lb = document.getElementById('label'); if (lb) { lb.textContent = NAMES_HE[n]; lb.style.opacity = 1; clearTimeout(lb._t); lb._t = setTimeout(() => lb.style.opacity = 0, 1500); }
 }
+const base = { yaw: null, roll: 0, pitch: 0 };
+function gesture(yaw, roll, pitch, t) {
+  // a head movement = the pose differs quickly from its own slow average (so it works for any face, any distance, any way of holding the phone)
+  if (base.yaw === null) { base.yaw = yaw; base.roll = roll; base.pitch = pitch; }
+  const dy = yaw - base.yaw, dr = roll - base.roll, dp = pitch - base.pitch;
+  base.yaw += dy * 0.04; base.roll += dr * 0.04; base.pitch += dp * 0.04;
+  if (t - lastSwitch > 1.0 && (Math.abs(dy) > 0.09 || Math.abs(dr) > 0.12 || Math.abs(dp) > 0.08)) {
+    nextStyle(t); base.yaw = yaw; base.roll = roll; base.pitch = pitch;
+  }
+  if (t - lastSwitch > 6) nextStyle(t);               // nothing moved for a while: change anyway
+}
+function nextStyle(t) { setStyle((curL + 1) % LAY.length, t); }
 const smooth = p => p <= 0 ? 0 : p >= 1 ? 1 : p * p * (3 - 2 * p);
 function pose(s, t) {                              // where the sticker wants to be: [x, y, angleDeg] in face units
   const a = prevL, b = curL;
@@ -235,6 +273,7 @@ function demoFrame(t) {
 }
 
 // ------------------------------------------------------------ camera + face landmarks (MediaPipe, runs in the browser)
+let t0 = performance.now();
 const video = document.createElement('video'); video.playsInline = true; video.muted = true; video.setAttribute('playsinline', '');
 let landmarker = null, stream = null, facing = 'user', lastTs = -1;
 
@@ -267,7 +306,7 @@ function drawVideo() {
 const toCanvas = (l, m) => [m.ox + (m.mir ? (1 - l.x) : l.x) * m.vw * m.sc, m.oy + l.y * m.vh * m.sc];
 const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 
-let t0 = performance.now(), lastFace = 0, lastNow = performance.now();
+let lastFace = 0, lastNow = performance.now();
 function loop() {
   const now = performance.now(), dt = Math.min((now - lastNow) / 1000, 1 / 20); lastNow = now;
   const t = FIXED_T !== null ? FIXED_T : (now - t0) / 1000;
@@ -310,14 +349,14 @@ document.getElementById('go').addEventListener('click', async () => {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no camera support here – open this page in Safari / Chrome');
     await startCamera();
   } catch (e) { errEl.textContent = 'שגיאת מצלמה: ' + (e.name || '') + ' ' + (e.message || ''); return; }
-  startEl.style.display = 'none'; flipBtn.style.display = 'block'; hint.style.opacity = 1;
+  startEl.style.display = 'none'; flipBtn.style.display = 'block'; nextBtn.style.display = 'block'; hint.style.opacity = 1;
   try { landmarker = await loadModel(); } catch (e) { startEl.style.display = 'flex'; errEl.textContent = 'שגיאה בטעינת זיהוי הפנים: ' + (e.message || e); return; }
   requestAnimationFrame(loop);
 });
 flipBtn.addEventListener('click', async () => { facing = facing === 'user' ? 'environment' : 'user'; F.ok = false; try { await startCamera(); } catch (e) { console.warn(e); } });
 
 if (params.has('style')) { setStyle(parseInt(params.get('style')), FIXED_T ?? 0); prevL = curL; tSwitch = -100; }   // test: start on a given style
-if (DEMO) { startEl.style.display = 'none'; requestAnimationFrame(loop); }
+if (DEMO) { startEl.style.display = 'none'; nextBtn.style.display = 'block'; requestAnimationFrame(loop); }
 </script>
 </body>
 </html>
